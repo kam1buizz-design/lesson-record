@@ -137,13 +137,17 @@ async function shrink(file) {
   return canvas.toDataURL('image/jpeg', .85).split(',')[1];
 }
 
-function showPay(r) {
-  if (!r.pay && !r.waiting) return;
-  add(box, 'h2', '付款');
-  const note = add(box, 'p', r.waiting ? '已經收到你嘅截圖，畫室核對緊。' : '過咗數之後，可以喺度上載截圖。截圖會用 Google 嘅 AI 讀取，再由畫室保存。', 'note');
+function showPay(r, part = add(box, 'section'), thanks = '') {
+  if (!r.paid && !r.waiting && !r.takes.length) return;
+  part.textContent = '';
+  add(part, 'h2', '付款');
+  const ask = r.waiting ? '已經收到你嘅截圖，畫室核對緊。' : r.paid ? '呢個套票已付款，多謝！' : '',
+    how = !r.takes.length ? '' : r.waiting ? '如果仲有另一張，可以喺度上載。'
+      : r.paid ? `想交下個套票（${r.takes.join(' 或 ')} 堂），過咗數可以喺度上載截圖。` : '過咗數之後，可以喺度上載截圖。截圖會用 Google 嘅 AI 讀取，再由畫室保存。';
+  const note = add(part, 'p', (thanks || ask) + how, 'note');
   note.setAttribute('role', 'status');
-  if (r.waiting) return;
-  const label = add(box, 'label', '揀付款截圖', 'file'), input = add(label, 'input');
+  if (!r.takes.length) return;
+  const label = add(part, 'label', '揀付款截圖', 'file'), input = add(label, 'input');
   Object.assign(input, { type: 'file', accept: 'image/*' });
   input.onchange = async () => {
     if (!input.files[0]) return;
@@ -153,8 +157,7 @@ function showPay(r) {
     try {
       const image = await shrink(input.files[0]).catch(() => Promise.reject('開唔到呢個檔案，請上載截圖。'));
       const done = await send({ image });
-      note.textContent = done.counted ? '收到付款，多謝！' : '收到截圖，畫室會核對，多謝！';
-      label.remove();
+      showPay(Object.assign(r, done), part, done.paid ? '收到付款，多謝！' : '收到截圖，畫室會核對，多謝！');
     } catch (message) {
       note.textContent = message;
       label.classList.remove('busy');
