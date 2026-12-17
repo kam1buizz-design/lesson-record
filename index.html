@@ -153,7 +153,7 @@ function showPay(r) {
     try {
       const image = await shrink(input.files[0]).catch(() => Promise.reject('開唔到呢個檔案，請上載截圖。'));
       const done = await send({ image });
-      note.textContent = done.counted ? '收到，已經幫你續咗堂，多謝！' : '收到截圖，畫室會核對，多謝！';
+      note.textContent = done.counted ? '收到付款，多謝！' : '收到截圖，畫室會核對，多謝！';
       label.remove();
     } catch (message) {
       note.textContent = message;
