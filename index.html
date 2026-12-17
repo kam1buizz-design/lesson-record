@@ -21,6 +21,20 @@
   li { display: grid; grid-template-columns: 8.5rem 1fr auto; gap: .5rem; align-items: center; padding: .7rem 0; border-bottom: 1px solid #ebe8e4; font-variant-numeric: tabular-nums; }
   li b { font-weight: 600; }
   .status::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 50%; margin-right: .5rem; background: var(--dot); }
+  h2 { font-size: 1.125rem; margin-top: 2rem; }
+  h2 + ol { margin-top: .6rem; }
+  .next { grid-template-columns: 1fr auto; min-height: 3.75rem; }
+  .next p { grid-column: 1 / -1; }
+  .note { color: #5f5b57; font-size: .95rem; }
+  .buttons { grid-column: 1 / -1; display: flex; gap: .6rem; }
+  button, .file { font: inherit; font-weight: 600; min-height: 2.75rem; padding: .45rem 1.1rem; border: 1px solid #1c1b1a; border-radius: .5rem; background: #fff; color: #1c1b1a; cursor: pointer; }
+  button.go, .file { background: #1c1b1a; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .file { display: inline-block; margin-top: .75rem; }
+  .file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .file:focus-within, button:focus-visible, a:focus-visible { outline: 3px solid #2f74d0; outline-offset: 2px; }
+  .file.busy { opacity: .5; pointer-events: none; }
+  a { color: inherit; }
   .updated { color: #5f5b57; font-size: .85rem; margin-top: 1.25rem; }
 </style>
 </head>
@@ -51,11 +65,111 @@ const day = d => {
   return `${m}月${n}日（${'日一二三四五六'[new Date(y, m - 1, n).getDay()]}）`;
 };
 
+// The time in the sheet is Hong Kong time, wherever the phone is.
+const late = start => Date.parse(start + ':00+08:00') - Date.now() < 48 * 36e5;
+const ERRORS = {
+  late: '而家少過 48 小時，要 WhatsApp 畫室請假。', moved: '呢堂嘅時間啱啱改咗，請重新整理呢頁。', already: '呢堂已經請咗假。',
+  makeup: '補堂改期請 WhatsApp 畫室。', closed: '呢日畫室休息，唔使請假。', busy: '系統更新緊，請一分鐘後再試。',
+  waiting: '已經收到你嘅截圖，畫室核對緊。', picture: '呢張相太大，請上載截圖。', off: '呢個功能暫停咗，請 WhatsApp 畫室。',
+};
+const send = body => fetch(API, { method: 'POST', credentials: 'omit', body: JSON.stringify({ t: location.hash.slice(1), ...body }) })
+  .then(r => r.json()).catch(() => ({ error: 'failed' }))
+  .then(r => (r.error ? Promise.reject(ERRORS[r.error] || '暫時做唔到，請稍後再試，或者 WhatsApp 畫室。') : r));
+const chatLink = (parent, r, text) => {
+  if (!r.chat) return parent.append('WhatsApp 畫室');
+  Object.assign(add(parent, 'a', 'WhatsApp 畫室'), { href: r.chat + encodeURIComponent(text) });
+};
+
+function showNext(r) {
+  if (!r.next.length) return;
+  add(box, 'h2', '之後嘅課堂');
+  const list = add(box, 'ol');
+  r.next.forEach(lesson => drawLesson(r, lesson, add(list, 'li', '', 'next')));
+}
+
+function drawLesson(r, lesson, row) {
+  const [start, status] = lesson, when = day(start.slice(0, 10)) + start.slice(11);
+  row.textContent = '';
+  add(row, 'span', when);
+  if (status !== '上堂') {
+    const [word, colour] = STATUS[status] || [status, '#a3a3a3'];
+    add(row, 'span', word, 'status').style.setProperty('--dot', colour);
+  }
+  if (status === '補堂' || (status === '上堂' && late(start))) {
+    const note = add(row, 'p', status === '補堂' ? '補堂改期請 ' : '少過 48 小時，請假請 ', 'note');
+    chatLink(note, r, `你好，我係${r.name}家長。${when} `);
+  } else if (status === '上堂') {
+    add(row, 'button', '請假').onclick = () => confirmLeave(r, lesson, row, when);
+  }
+}
+
+function confirmLeave(r, lesson, row, when) {
+  row.textContent = '';
+  const taken = r.away + r.next.filter(n => n[1] === '請假' || n[1] === '豁免').length;
+  add(row, 'p', `${when}，確定請假？`).style.fontWeight = 600;
+  if (r.limit !== null && taken >= r.limit) add(row, 'p', `呢個套票最多可以請假 ${r.limit} 次，已經用晒，今次可能會照計一堂。`);
+  const note = add(row, 'p', '請咗之後，要改就 WhatsApp 畫室。', 'note');
+  note.setAttribute('role', 'status');
+  const buttons = add(row, 'div', '', 'buttons'), yes = add(buttons, 'button', '確定請假', 'go'), no = add(buttons, 'button', '返回');
+  no.onclick = () => { drawLesson(r, lesson, row); row.querySelector('button').focus(); };
+  yes.onclick = () => {
+    yes.disabled = no.disabled = true;
+    note.textContent = '處理緊…';
+    send({ leave: lesson[0] }).then(() => { lesson[1] = '請假'; drawLesson(r, lesson, row); })
+      .catch(message => { note.textContent = message; yes.disabled = no.disabled = false; });
+  };
+  yes.focus();
+}
+
+// Made smaller on the phone, so it sends quickly and leaves out the photo's location.
+async function shrink(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.src = url;
+  await img.decode();
+  const scale = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight)), canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#fff';
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.drawImage(img, 0, 0, canvas.width, canvas.height);
+  URL.revokeObjectURL(url);
+  return canvas.toDataURL('image/jpeg', .85).split(',')[1];
+}
+
+function showPay(r) {
+  if (!r.pay && !r.waiting) return;
+  add(box, 'h2', '付款');
+  const note = add(box, 'p', r.waiting ? '已經收到你嘅截圖，畫室核對緊。' : '過咗數之後，可以喺度上載截圖。截圖會用 Google 嘅 AI 讀取，再由畫室保存。', 'note');
+  note.setAttribute('role', 'status');
+  if (r.waiting) return;
+  const label = add(box, 'label', '揀付款截圖', 'file'), input = add(label, 'input');
+  Object.assign(input, { type: 'file', accept: 'image/*' });
+  input.onchange = async () => {
+    if (!input.files[0]) return;
+    label.classList.add('busy');
+    input.disabled = true;
+    note.textContent = '上載緊，大約要 10 秒…';
+    try {
+      const image = await shrink(input.files[0]).catch(() => Promise.reject('開唔到呢個檔案，請上載截圖。'));
+      const done = await send({ image });
+      note.textContent = done.counted ? '收到，已經幫你續咗堂，多謝！' : '收到截圖，畫室會核對，多謝！';
+      label.remove();
+    } catch (message) {
+      note.textContent = message;
+      label.classList.remove('busy');
+      input.disabled = false;
+      input.value = '';
+    }
+  };
+}
+
 function show(r) {
   document.getElementById('name').textContent = r.name;
   box.textContent = '';
   add(box, 'p', r.size ? `已上 ${r.used} / ${r.size} 堂` : `已上 ${r.used} 堂`, 'used');
   if (r.size) Object.assign(add(box, 'progress'), { max: r.size, value: r.used, ariaLabel: '已上堂數' });
+  if (r.next) { showPay(r); showNext(r); add(box, 'h2', '上堂紀錄'); }
   const list = add(box, 'ol');
   r.lessons.forEach(([date, status, numbers]) => {
     const [word, colour] = STATUS[status] || [status, '#a3a3a3'], row = add(list, 'li');
